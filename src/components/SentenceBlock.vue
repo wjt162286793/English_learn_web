@@ -202,7 +202,7 @@ watch(
       <div class="sentence-block__title-wrap">
         <span class="sentence-block__tag">Sentences</span>
         <h3 class="sentence-block__title">{{ group.titleEn }}</h3>
-        <p class="sentence-block__subtitle">{{ group.titleZh }}</p>
+        <p v-if="group.titleZh" class="sentence-block__subtitle">{{ group.titleZh }}</p>
       </div>
 
       <div class="sentence-block__actions">
@@ -298,7 +298,10 @@ watch(
             </p>
             <p v-else class="sentence-item__hidden">听力模式 · 点击右侧播放</p>
 
-            <p v-if="isItemVisible(showText, model.item.id)" class="sentence-item__note">
+            <p
+              v-if="isItemVisible(showText, model.item.id) && model.item.note"
+              class="sentence-item__note"
+            >
               {{ model.item.note }}
             </p>
           </template>

@@ -1,13 +1,17 @@
 export interface LessonLine {
   id: string
   speaker?: string
+  /** For ``chunk`` sections only: the word or phrase this example sentence demonstrates. */
+  chunk?: string
   textEn: string
   textZh: string
 }
 
+export type LessonSectionType = 'dialogue' | 'article' | 'chunk'
+
 export interface LessonSection {
   id: string
-  type: 'dialogue' | 'article'
+  type: LessonSectionType
   titleEn: string
   titleZh: string
   lines: LessonLine[]
@@ -56,6 +60,7 @@ export interface CourseUnitDetail extends CourseUnitSummary {
   bandCode: 'A1' | 'A2' | 'B1' | 'B2'
   summaryEn: string
   summaryZh: string
+  chunks: LessonSection[]
   dialogues: LessonSection[]
   articles: LessonSection[]
   sentences: SentenceGroup

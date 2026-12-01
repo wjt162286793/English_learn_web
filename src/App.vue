@@ -69,7 +69,6 @@ interface PlaybackOptions {
   blockId?: string
   playWholeUnit?: boolean
   section?: LessonSection
-  audioMode?: PronunciationMode
 }
 
 const activeMode = ref<ActiveMode>('home')
@@ -100,10 +99,14 @@ const activeDisplayUnit = computed<CourseUnitDetail>(() =>
   buildDisplayUnit(activeUnit.value, pronunciationMode.value),
 )
 const currentSections = computed<LessonSection[]>(() => [
+  ...activeDisplayUnit.value.chunks,
   ...activeDisplayUnit.value.dialogues,
   ...activeDisplayUnit.value.articles,
 ])
 const activeSentenceGroup = computed<SentenceGroup>(() => activeUnit.value.sentences)
+const chunkCount = computed<number>(() =>
+  activeDisplayUnit.value.chunks.reduce((total, section) => total + section.lines.length, 0),
+)
 const activeLibraryMode = computed(() =>
   activeMode.value === 'level' || activeMode.value === 'home' ? 'reading' : activeMode.value,
 )
@@ -166,13 +169,11 @@ const breadcrumbItems = computed<BreadcrumbItem[]>(() => {
     return []
   }
 
-  const mode = studyModes.find((item) => item.id === activeMode.value)
-  const items: BreadcrumbItem[] = [
-    { id: 'home', label: '模式选择' },
-    { id: 'mode', label: mode?.title ?? '学习模式' },
-  ]
-
   if (activeMode.value === 'level') {
+    const items: BreadcrumbItem[] = [
+      { id: 'home', label: 'Modes' },
+      { id: 'mode', label: 'Level practice' },
+    ]
     if (activeCourseBand.value) {
       items.push({ id: 'band', label: activeCourseBand.value.subtitle })
     }
@@ -181,11 +182,17 @@ const breadcrumbItems = computed<BreadcrumbItem[]>(() => {
     }
     items.push({
       id: 'unit',
-      label: `Unit ${activeUnit.value.unitNumber} · ${activeUnit.value.titleZh}`,
+      label: `Unit ${activeUnit.value.unitNumber} · ${activeUnit.value.titleEn}`,
       current: true,
     })
     return items
   }
+
+  const mode = studyModes.find((item) => item.id === activeMode.value)
+  const items: BreadcrumbItem[] = [
+    { id: 'home', label: '模式选择' },
+    { id: 'mode', label: mode?.title ?? '学习模式' },
+  ]
 
   if (currentLibrarySection.value) {
     items.push({ ...currentLibrarySection.value, current: true })
@@ -194,6 +201,11 @@ const breadcrumbItems = computed<BreadcrumbItem[]>(() => {
   }
   return items
 })
+
+/** Level practice is English-only; the other modes keep the Chinese UI. */
+function uiText(levelText: string, otherText: string): string {
+  return activeMode.value === 'level' ? levelText : otherText
+}
 
 function selectStudyMode(mode: ActiveMode): void {
   stopSpeaking()
@@ -330,6 +342,7 @@ function buildDisplaySection(section: LessonSection, mode: PronunciationMode): L
 function buildDisplayUnit(unit: CourseUnitDetail, mode: PronunciationMode): CourseUnitDetail {
   return {
     ...unit,
+    chunks: unit.chunks.map((section) => buildDisplaySection(section, mode)),
     dialogues: unit.dialogues.map((section) => buildDisplaySection(section, mode)),
     articles: unit.articles.map((section) => buildDisplaySection(section, mode)),
   }
@@ -381,12 +394,16 @@ function pickPreferredVoice(
   )
 }
 
-function getDialogueVoiceRole(
-  line: LessonLine,
-  section: LessonSection | undefined,
-): 'female' | 'male' {
+// One distinct, gender-matched Kokoro voice per speaker slot. Kept in sync with
+// DIALOGUE_VOICES in scripts/generate_audio.py.
+const DIALOGUE_VOICES = ['af_heart', 'am_adam', 'af_bella', 'am_michael', 'af_nicole', 'am_onyx'] as const
+
+/** Non-dialogue content always reads with a single female voice. */
+const DEFAULT_AUDIO_ROLE = 'female'
+
+function getDialogueVoiceName(line: LessonLine, section: LessonSection | undefined): string {
   if (!section || section.type !== 'dialogue' || !line.speaker) {
-    return 'female'
+    return DEFAULT_AUDIO_ROLE
   }
 
   const speakers: string[] = []
@@ -398,39 +415,28 @@ function getDialogueVoiceRole(
   }
 
   const speakerIndex = speakers.indexOf(line.speaker)
-  if (speakerIndex === 1) {
-    return 'male'
+  if (speakerIndex < 0) {
+    return DEFAULT_AUDIO_ROLE
   }
-  if (speakerIndex >= 2) {
-    return speakerIndex % 2 === 0 ? 'female' : 'male'
-  }
-  return 'female'
+  return DIALOGUE_VOICES[speakerIndex % DIALOGUE_VOICES.length]
 }
 
-type AudioRole = 'female' | 'male'
-
-function getAudioRole(line: LessonLine, section?: LessonSection): AudioRole {
+function getAudioRole(line: LessonLine, section?: LessonSection): string {
   const resolvedSection = section ?? findSectionByLineId(line.id)
-  return getDialogueVoiceRole(line, resolvedSection) === 'male' ? 'male' : 'female'
+  return getDialogueVoiceName(line, resolvedSection)
 }
 
-function getAudioPath(
-  line: LessonLine,
-  section?: LessonSection,
-  mode: PronunciationMode = pronunciationMode.value,
-): string {
-  const role = getAudioRole(line, section)
-  return `/audio/${mode}/${line.id}-${role}.mp3`
+function getAudioPath(line: LessonLine, section?: LessonSection): string {
+  return `/audio/standard/${line.id}-${getAudioRole(line, section)}.mp3`
 }
 
 function hasStaticAudio(
   lines: LessonLine[],
   section?: LessonSection,
-  mode: PronunciationMode = pronunciationMode.value,
 ): boolean {
   return (
     audioManifest.value.size > 0 &&
-    lines.every((line) => audioManifest.value.has(getAudioPath(line, section, mode)))
+    lines.every((line) => audioManifest.value.has(getAudioPath(line, section)))
   )
 }
 
@@ -459,9 +465,9 @@ function getVoiceCandidates(
   contextSection?: LessonSection,
 ): SpeechSynthesisVoice[] {
   const section = contextSection ?? findSectionByLineId(line.id)
-  const role = getDialogueVoiceRole(line, section)
-  const selectedUri = role === 'male' ? maleVoiceUri.value : femaleVoiceUri.value
-  const roleKeywords = role === 'male' ? maleVoiceKeywords : femaleVoiceKeywords
+  const isMaleVoice = getDialogueVoiceName(line, section).startsWith('am')
+  const selectedUri = isMaleVoice ? maleVoiceUri.value : femaleVoiceUri.value
+  const roleKeywords = isMaleVoice ? maleVoiceKeywords : femaleVoiceKeywords
   const selectedVoice = getVoiceByUri(selectedUri)
   const preferredFallback = pickVoiceByKeywords(voices.value, roleKeywords, selectedUri)
   const candidates = [selectedVoice, preferredFallback, ...voices.value].filter(
@@ -557,7 +563,10 @@ async function warmUpPreferredVoice(): Promise<void> {
     }
   }
 
-  voiceNotice.value = `${selected.name} 启动较慢，点播放会自动重试`
+  voiceNotice.value = uiText(
+    `${selected.name} is slow to start. Press play to retry.`,
+    `${selected.name} 启动较慢，点播放会自动重试`,
+  )
 }
 
 function loadVoices(): void {
@@ -636,7 +645,7 @@ function playStaticLines(
     }
 
     const line = lines[index]
-    const audio = new Audio(getAudioPath(line, options.section, options.audioMode))
+    const audio = new Audio(getAudioPath(line, options.section))
     currentAudio = audio
     activeLineId.value = line.id
     audio.onended = () => {
@@ -646,7 +655,10 @@ function playStaticLines(
     }
     audio.onerror = () => {
       if (currentToken === playbackToken) {
-        voiceNotice.value = '静态音频播放失败，已切换浏览器语音'
+        voiceNotice.value = uiText(
+          'Static audio failed to play. Switched to the browser voice.',
+          '静态音频播放失败，已切换浏览器语音',
+        )
         playLinesWithBrowserVoice(lines.slice(index), options, currentToken)
       }
     }
@@ -751,7 +763,10 @@ function speakLineWithFallback(
       return
     }
 
-    voiceNotice.value = `当前音色${voice?.name ?? ''}未能播放，正在切换备用音色`
+    voiceNotice.value = uiText(
+      `Voice ${voice?.name ?? ''} could not play. Switching to a backup voice.`,
+      `当前音色${voice?.name ?? ''}未能播放，正在切换备用音色`,
+    )
     window.speechSynthesis.cancel()
     window.setTimeout(() => {
       speakLineWithFallback(
@@ -817,7 +832,7 @@ function playLines(
   playingAll.value = options?.playWholeUnit ?? false
   voiceNotice.value = ''
 
-  if (hasStaticAudio(lines, options?.section, options?.audioMode)) {
+  if (hasStaticAudio(lines, options?.section)) {
     playStaticLines(lines, options ?? {}, currentToken)
     return
   }
@@ -835,7 +850,7 @@ function handlePlayLine(line: LessonLine): void {
 
 function handlePlayWord(line: LessonLine): void {
   stopSpeaking()
-  playLines([line], { blockId: line.id, audioMode: 'standard' })
+  playLines([line], { blockId: line.id })
 }
 
 function handlePlayLibraryLines(lines: LessonLine[], blockId: string): void {
@@ -938,12 +953,12 @@ onBeforeUnmount(() => {
             type="button"
             @click="showMobileRoadmap = false"
           >
-            关闭目录
+            Close
           </button>
         </div>
-        <h1 class="sidebar__title">从 A1 到 B2 的英语学习站</h1>
+        <h1 class="sidebar__title">English Path · A1 to B2</h1>
         <p class="sidebar__desc">
-          课程路线规划至 B2。已完成的课程可以逐句听读；其他等级会随着内容建设逐步开放。词汇、文章和专业练习可在顶部模式中切换。
+          Chunks, sentences, dialogues and articles for every unit. Locked levels open as new content is added.
         </p>
       </div>
 
@@ -960,7 +975,7 @@ onBeforeUnmount(() => {
           <div v-for="level in band.levels" :key="level.id" class="level-card">
             <div class="level-card__header">
               <h3 class="level-card__title">{{ level.title }}</h3>
-              <span class="level-card__meta">6 units</span>
+              <span class="level-card__meta">{{ level.units.length }} units</span>
             </div>
 
             <button
@@ -1033,7 +1048,7 @@ onBeforeUnmount(() => {
     <main v-else class="content">
       <header class="workspace-toolbar">
         <Breadcrumbs :items="breadcrumbItems" @navigate="handleBreadcrumbNavigation" />
-        <span class="workspace-toolbar__hint">听、读、隐藏、自测，按自己的节奏练习</span>
+        <span class="workspace-toolbar__hint">{{ uiText('Listen, read, hide and test at your own pace', '听、读、隐藏、自测，按自己的节奏练习') }}</span>
       </header>
 
       <section v-if="activeMode === 'level' && isMobileViewport" class="mobile-toolbar">
@@ -1042,10 +1057,10 @@ onBeforeUnmount(() => {
           type="button"
           @click="showMobileRoadmap = true"
         >
-          打开课程目录
+          Open lessons
         </button>
         <div class="mobile-toolbar__meta">
-          <span class="mobile-toolbar__label">当前内容</span>
+          <span class="mobile-toolbar__label">Current</span>
           <strong class="mobile-toolbar__value">
             Unit {{ activeUnit.unitNumber }} · {{ activeDisplayUnit.titleEn }}
           </strong>
@@ -1059,15 +1074,24 @@ onBeforeUnmount(() => {
               {{ activeUnit.bandCode }} · {{ activeUnit.levelTitle }} · Unit {{ activeUnit.unitNumber }}
             </p>
             <h2 class="hero-card__title">{{ activeDisplayUnit.titleEn }}</h2>
-            <p class="hero-card__subtitle">{{ activeDisplayUnit.titleZh }}</p>
+            <p v-if="activeDisplayUnit.titleZh" class="hero-card__subtitle">{{ activeDisplayUnit.titleZh }}</p>
           </div>
 
           <div class="hero-card__summary">
             <p class="hero-card__summary-item">{{ activeDisplayUnit.summaryEn }}</p>
-            <p class="hero-card__summary-item hero-card__summary-item--zh">{{ activeDisplayUnit.summaryZh }}</p>
+            <p
+              v-if="activeDisplayUnit.summaryZh"
+              class="hero-card__summary-item hero-card__summary-item--zh"
+            >
+              {{ activeDisplayUnit.summaryZh }}
+            </p>
           </div>
 
           <div class="hero-card__stats">
+            <div class="stat-card">
+              <span class="stat-card__label">Chunks</span>
+              <strong class="stat-card__value">{{ chunkCount }}</strong>
+            </div>
             <div class="stat-card">
               <span class="stat-card__label">Dialogues</span>
               <strong class="stat-card__value">{{ activeDisplayUnit.dialogues.length }}</strong>
@@ -1101,11 +1125,16 @@ onBeforeUnmount(() => {
 
       <section class="control-card">
         <div class="control-card__actions">
-          <button class="secondary-button" type="button" @click="showChinese = !showChinese">
+          <button
+            v-if="activeMode !== 'level'"
+            class="secondary-button"
+            type="button"
+            @click="showChinese = !showChinese"
+          >
             {{ showChinese ? '隐藏中文' : '显示中文' }}
           </button>
           <button class="secondary-button" type="button" @click="showEnglish = !showEnglish">
-            {{ showEnglish ? '隐藏英文' : '显示英文' }}
+            {{ showEnglish ? uiText('Hide English', '隐藏英文') : uiText('Show English', '显示英文') }}
           </button>
         </div>
       </section>
@@ -1114,18 +1143,18 @@ onBeforeUnmount(() => {
         <div class="group-card__header">
           <div>
             <p class="group-card__eyebrow">Practice 01</p>
-            <h2 class="group-card__title">Dialogues</h2>
+            <h2 class="group-card__title">Chunks</h2>
           </div>
-          <span class="group-card__meta">3 short conversations</span>
+          <span class="group-card__meta">{{ chunkCount }} chunks</span>
         </div>
 
         <div class="group-card__list">
           <ContentSection
-            v-for="section in activeDisplayUnit.dialogues"
+            v-for="section in activeDisplayUnit.chunks"
             :key="section.id"
             :section="section"
             :show-english="showEnglish"
-            :show-chinese="showChinese"
+            :show-chinese="false"
             :active-line-id="activeLineId"
             :active-block-id="activeBlockId"
             @play-line="handlePlayLine"
@@ -1138,30 +1167,6 @@ onBeforeUnmount(() => {
         <div class="group-card__header">
           <div>
             <p class="group-card__eyebrow">Practice 02</p>
-            <h2 class="group-card__title">Articles</h2>
-          </div>
-          <span class="group-card__meta">2 short readings</span>
-        </div>
-
-        <div class="group-card__list">
-          <ContentSection
-            v-for="section in activeDisplayUnit.articles"
-            :key="section.id"
-            :section="section"
-            :show-english="showEnglish"
-            :show-chinese="showChinese"
-            :active-line-id="activeLineId"
-            :active-block-id="activeBlockId"
-            @play-line="handlePlayLine"
-            @play-section="handlePlaySection"
-          />
-        </div>
-      </section>
-
-      <section v-if="activeMode === 'level'" class="group-card">
-        <div class="group-card__header">
-          <div>
-            <p class="group-card__eyebrow">Practice 03</p>
             <h2 class="group-card__title">Sentences</h2>
           </div>
           <span class="group-card__meta">{{ activeSentenceGroup.items.length }} sentences</span>
@@ -1175,6 +1180,54 @@ onBeforeUnmount(() => {
             @play-item="handlePlaySentence"
             @play-group="handlePlaySentenceGroup"
             @toggle-text="showSentenceText = !showSentenceText"
+          />
+        </div>
+      </section>
+
+      <section v-if="activeMode === 'level'" class="group-card">
+        <div class="group-card__header">
+          <div>
+            <p class="group-card__eyebrow">Practice 03</p>
+            <h2 class="group-card__title">Dialogues</h2>
+          </div>
+          <span class="group-card__meta">{{ activeDisplayUnit.dialogues.length }} dialogues</span>
+        </div>
+
+        <div class="group-card__list">
+          <ContentSection
+            v-for="section in activeDisplayUnit.dialogues"
+            :key="section.id"
+            :section="section"
+            :show-english="showEnglish"
+            :show-chinese="false"
+            :active-line-id="activeLineId"
+            :active-block-id="activeBlockId"
+            @play-line="handlePlayLine"
+            @play-section="handlePlaySection"
+          />
+        </div>
+      </section>
+
+      <section v-if="activeMode === 'level'" class="group-card">
+        <div class="group-card__header">
+          <div>
+            <p class="group-card__eyebrow">Practice 04</p>
+            <h2 class="group-card__title">Articles</h2>
+          </div>
+          <span class="group-card__meta">{{ activeDisplayUnit.articles.length }} articles</span>
+        </div>
+
+        <div class="group-card__list">
+          <ContentSection
+            v-for="section in activeDisplayUnit.articles"
+            :key="section.id"
+            :section="section"
+            :show-english="showEnglish"
+            :show-chinese="false"
+            :active-line-id="activeLineId"
+            :active-block-id="activeBlockId"
+            @play-line="handlePlayLine"
+            @play-section="handlePlaySection"
           />
         </div>
       </section>
@@ -1855,7 +1908,7 @@ onBeforeUnmount(() => {
 
 .hero-card__stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 

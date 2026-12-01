@@ -38,3 +38,28 @@ export function article(
     lines,
   }
 }
+
+export function chunk(
+  id: string,
+  titleEn: string,
+  titleZh: string,
+  lines: LessonLine[],
+): LessonSection {
+  return {
+    id,
+    type: 'chunk',
+    titleEn,
+    titleZh,
+    lines,
+  }
+}
+
+/** A chunk = a word / phrase plus one example sentence that shows how to use it. */
+export function chunkLine(id: string, chunkText: string, exampleEn: string): LessonLine {
+  return {
+    id,
+    chunk: chunkText,
+    textEn: exampleEn,
+    textZh: '',
+  }
+}

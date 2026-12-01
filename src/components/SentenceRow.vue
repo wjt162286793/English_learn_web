@@ -40,7 +40,7 @@ const showChineseEffective = computed<boolean>(() => {
   }
   return props.showChinese || !hasGlobalText.value
 })
-const toggleLabel = computed<string>(() => (isTextVisible.value ? '隐藏' : '显示'))
+const toggleLabel = computed<string>(() => (isTextVisible.value ? 'Hide' : 'Show'))
 
 function toggleText(): void {
   if (hasGlobalText.value) {
@@ -66,7 +66,8 @@ function toggleText(): void {
 
     <span class="sentence-row__main">
       <span class="sentence-row__top">
-        <span v-if="line.speaker" class="sentence-row__speaker">{{ line.speaker }}</span>
+        <span v-if="line.chunk" class="sentence-row__chunk">{{ line.chunk }}</span>
+        <span v-else-if="line.speaker" class="sentence-row__speaker">{{ line.speaker }}</span>
         <span v-else class="sentence-row__speaker sentence-row__speaker--article">Reading</span>
       </span>
 
@@ -182,6 +183,20 @@ function toggleText(): void {
 .sentence-row__speaker--article {
   background: #f3f4f6;
   color: #4b5563;
+}
+
+.sentence-row__chunk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: #ede9fe;
+  color: #5b21b6;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
 }
 
 .sentence-row__main {

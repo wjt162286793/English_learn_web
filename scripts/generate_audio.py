@@ -44,18 +44,37 @@ VOICES_URL = (
 MODEL_PATH = MODEL_DIR / "kokoro-v1.0.onnx"
 VOICES_PATH = MODEL_DIR / "voices-v1.0.bin"
 
-MODES: Tuple[str, ...] = ("standard", "natural", "dictation")
-VOICE_BY_ROLE = {"female": "af_heart", "male": "am_adam"}
+MODES: Tuple[str, ...] = ("standard",)
+
+# One distinct, gender-matched Kokoro voice per speaker slot. Kept in sync with
+# DIALOGUE_VOICES in src/App.vue.
+DIALOGUE_VOICES: Tuple[str, ...] = (
+    "af_heart",
+    "am_adam",
+    "af_bella",
+    "am_michael",
+    "af_nicole",
+    "am_onyx",
+)
+# Non-dialogue content always reads with a single female voice.
+DEFAULT_AUDIO_ROLE = "female"
+_ROLE_VOICE = {"female": "af_heart"}
+
+
+def resolve_voice(role: str) -> str:
+    """Map an audio role (as used in the generated file name) to a Kokoro voice."""
+    return _ROLE_VOICE.get(role, role)
+
 
 # Content files that always exist. ``builders.ts`` is a helpers-only module and
 # is intentionally excluded. Any additional ``level*.ts`` file (for example a
 # future ``level4a.ts``) is discovered automatically, so new content only needs
 # to be dropped into ``src/data`` -- no code change required.
-_REQUIRED_DATA_FILES = ("course.ts", "sentences.ts")
+_REQUIRED_DATA_FILES = ("course.ts",)
 
 
 def discover_data_files() -> List[str]:
-    """Return ``course.ts`` / ``sentences.ts`` plus every ``level*.ts`` file."""
+    """Return ``course.ts`` plus every ``level*.ts`` file."""
     level_files = sorted(path.name for path in DATA_DIR.glob("level*.ts"))
     extra = [name for name in level_files if name not in _REQUIRED_DATA_FILES]
     return [*_REQUIRED_DATA_FILES, *extra]
@@ -149,6 +168,12 @@ _LINE_CALL_RE = re.compile(
     r"(" + _ANY_STRING + r")"
     r"(?:\s*,\s*(" + _ANY_STRING + r"))?\s*\)"
 )
+_CHUNK_LINE_CALL_RE = re.compile(
+    r"\bchunkLine\(\s*"
+    r"(" + _ANY_STRING + r")\s*,\s*"
+    r"(" + _ANY_STRING + r")\s*,\s*"
+    r"(" + _ANY_STRING + r")\s*\)"
+)
 _TEMPLATE_RE = re.compile(r"const\s+(\w+)\s*=\s*`([\s\S]*?)`")
 _PARSE_GROUP_RE = re.compile(
     r"parseGroup\(\s*(" + _STRING + r")\s*,\s*"
@@ -201,7 +226,7 @@ def read_data_sources() -> Dict[str, str]:
 
 
 def extract_lines(sources: Dict[str, str]) -> List[dict]:
-    """Extract every dialogue/article line declared through line(...)."""
+    """Extract every dialogue/article line and chunk example declared in src/data."""
     items: List[dict] = []
     for name, text in sources.items():
         for match in _LINE_CALL_RE.finditer(text):
@@ -211,6 +236,18 @@ def extract_lines(sources: Dict[str, str]) -> List[dict]:
                     "textEn": unescape_js(match.group(2)),
                     "textZh": unescape_js(match.group(3)),
                     "speaker": unescape_js(match.group(4)) if match.group(4) else "",
+                    "source": name,
+                }
+            )
+        # ``chunkLine(id, chunkText, example)`` -- only the example is narrated,
+        # because the chunk word itself is covered by the sentence drills.
+        for match in _CHUNK_LINE_CALL_RE.finditer(text):
+            items.append(
+                {
+                    "id": unescape_js(match.group(1)),
+                    "textEn": unescape_js(match.group(3)),
+                    "textZh": "",
+                    "speaker": "",
                     "source": name,
                 }
             )
@@ -524,7 +561,7 @@ def extract_library_words() -> List[dict]:
 
 
 def build_roles(lines: Iterable[dict]) -> Dict[str, str]:
-    """Reproduce getDialogueVoiceRole() from App.vue for every line id."""
+    """Reproduce getDialogueVoiceName() from src/App.vue for every line id."""
     sections: Dict[str, List[Tuple[int, str]]] = {}
     for item in lines:
         parts = item["id"].split("-")
@@ -541,18 +578,13 @@ def build_roles(lines: Iterable[dict]) -> Dict[str, str]:
             if speaker and speaker not in speakers:
                 speakers.append(speaker)
 
-        for index, (_, speaker) in enumerate(entries):
-            line_id = section + "-l" + str(entries[index][0])
+        for line_no, speaker in entries:
+            line_id = f"{section}-l{line_no}"
             if section_type != "d" or not speaker:
-                roles[line_id] = "female"
+                roles[line_id] = DEFAULT_AUDIO_ROLE
                 continue
             speaker_index = speakers.index(speaker)
-            if speaker_index == 1:
-                roles[line_id] = "male"
-            elif speaker_index >= 2:
-                roles[line_id] = "female" if speaker_index % 2 == 0 else "male"
-            else:
-                roles[line_id] = "female"
+            roles[line_id] = DIALOGUE_VOICES[speaker_index % len(DIALOGUE_VOICES)]
     return roles
 
 
@@ -713,7 +745,7 @@ def run_generation(tasks: Sequence[dict], force: bool, limit: Optional[int]) -> 
                 continue
             samples, sample_rate = kokoro.create(
                 task["text"],
-                voice=VOICE_BY_ROLE[task["role"]],
+                voice=resolve_voice(task["role"]),
                 speed=1.0,
                 lang="en-us",
             )
@@ -796,7 +828,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for task in tasks:
             out = (AUDIO_ROOT / task["mode"] / f"{task['key']}.mp3").relative_to(PROJECT_ROOT)
             print(
-                f"kokoro-onnx --voice {VOICE_BY_ROLE[task['role']]} "
+                f"kokoro-onnx --voice {resolve_voice(task['role'])} "
                 f'--text "{task["text"]}" --out {out.as_posix()}'
             )
         existing = sum(1 for task in tasks if (AUDIO_ROOT / task["mode"] / f"{task['key']}.mp3").exists())

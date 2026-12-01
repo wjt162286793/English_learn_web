@@ -36,6 +36,26 @@ function getSpeakerIndex(line: LessonLine): number {
   return speakers.value.indexOf(line.speaker)
 }
 
+const sectionLabel = computed<string>(() => {
+  if (props.section.type === 'dialogue') {
+    return 'Dialogue'
+  }
+  if (props.section.type === 'chunk') {
+    return 'Chunk'
+  }
+  return 'Article'
+})
+
+const playLabel = computed<string>(() => {
+  if (props.section.type === 'dialogue') {
+    return 'Play dialogue'
+  }
+  if (props.section.type === 'chunk') {
+    return 'Play examples'
+  }
+  return 'Play article'
+})
+
 function getLineVariant(
   line: LessonLine,
 ): 'speaker-a' | 'speaker-b' | 'speaker-c' | 'narrator' {
@@ -75,17 +95,17 @@ function getLineMarker(line: LessonLine): string {
     <div class="content-section__header">
       <div class="content-section__title-wrap">
         <span class="content-section__tag">
-          {{ section.type === 'dialogue' ? 'Dialogue' : 'Article' }}
+          {{ sectionLabel }}
         </span>
         <h3 class="content-section__title">{{ section.titleEn }}</h3>
-        <p class="content-section__subtitle">{{ section.titleZh }}</p>
+        <p v-if="section.titleZh" class="content-section__subtitle">{{ section.titleZh }}</p>
       </div>
       <button
         class="content-section__button"
         type="button"
         @click="emit('play-section', section)"
       >
-        {{ section.type === 'dialogue' ? 'Play dialogue' : 'Play article' }}
+        {{ playLabel }}
       </button>
     </div>
 
