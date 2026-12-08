@@ -10,6 +10,7 @@ interface Props {
   active: boolean
   variant: 'speaker-a' | 'speaker-b' | 'speaker-c' | 'narrator'
   marker: string
+  hideFallbackLabel?: boolean
 }
 
 const props = defineProps<Props>()
@@ -68,7 +69,12 @@ function toggleText(): void {
       <span class="sentence-row__top">
         <span v-if="line.chunk" class="sentence-row__chunk">{{ line.chunk }}</span>
         <span v-else-if="line.speaker" class="sentence-row__speaker">{{ line.speaker }}</span>
-        <span v-else class="sentence-row__speaker sentence-row__speaker--article">Reading</span>
+        <span
+          v-else-if="!hideFallbackLabel"
+          class="sentence-row__speaker sentence-row__speaker--article"
+        >
+          Reading
+        </span>
       </span>
 
       <span class="sentence-row__content">
@@ -79,7 +85,7 @@ function toggleText(): void {
           {{ line.textZh }}
         </span>
         <span v-if="!showEnglishEffective && !showChineseEffective" class="sentence-row__hint">
-          Click to listen
+          {{ line.speakable === false ? 'Narration' : 'Click to listen' }}
         </span>
       </span>
     </span>
@@ -88,7 +94,12 @@ function toggleText(): void {
       <button class="sentence-row__toggle" type="button" @click="toggleText">
         {{ toggleLabel }}
       </button>
-      <button class="sentence-row__play" type="button" @click="emit('play', line)">
+      <button
+        v-if="line.speakable !== false"
+        class="sentence-row__play"
+        type="button"
+        @click="emit('play', line)"
+      >
         Play
       </button>
     </span>

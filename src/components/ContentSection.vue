@@ -37,6 +37,9 @@ function getSpeakerIndex(line: LessonLine): number {
 }
 
 const sectionLabel = computed<string>(() => {
+  if (props.section.type === 'notes') {
+    return 'Notes'
+  }
   if (props.section.type === 'dialogue') {
     return 'Dialogue'
   }
@@ -47,6 +50,9 @@ const sectionLabel = computed<string>(() => {
 })
 
 const playLabel = computed<string>(() => {
+  if (props.section.type === 'notes') {
+    return 'Play all'
+  }
   if (props.section.type === 'dialogue') {
     return 'Play dialogue'
   }
@@ -55,6 +61,10 @@ const playLabel = computed<string>(() => {
   }
   return 'Play article'
 })
+
+const hasSpeakableLines = computed<boolean>(() =>
+  props.section.lines.some((line) => line.speakable !== false),
+)
 
 function getLineVariant(
   line: LessonLine,
@@ -94,13 +104,14 @@ function getLineMarker(line: LessonLine): string {
   >
     <div class="content-section__header">
       <div class="content-section__title-wrap">
-        <span class="content-section__tag">
+        <span v-if="section.type !== 'notes'" class="content-section__tag">
           {{ sectionLabel }}
         </span>
         <h3 class="content-section__title">{{ section.titleEn }}</h3>
         <p v-if="section.titleZh" class="content-section__subtitle">{{ section.titleZh }}</p>
       </div>
       <button
+        v-if="hasSpeakableLines"
         class="content-section__button"
         type="button"
         @click="emit('play-section', section)"
@@ -120,6 +131,7 @@ function getLineMarker(line: LessonLine): string {
         :active="activeLineId === line.id"
         :variant="getLineVariant(line)"
         :marker="getLineMarker(line)"
+        :hide-fallback-label="section.type === 'notes'"
         @play="emit('play-line', $event)"
       />
     </div>

@@ -5,9 +5,10 @@ export interface LessonLine {
   chunk?: string
   textEn: string
   textZh: string
+  speakable?: boolean
 }
 
-export type LessonSectionType = 'dialogue' | 'article' | 'chunk'
+export type LessonSectionType = 'dialogue' | 'article' | 'chunk' | 'notes'
 
 export interface LessonSection {
   id: string
@@ -64,4 +65,5 @@ export interface CourseUnitDetail extends CourseUnitSummary {
   dialogues: LessonSection[]
   articles: LessonSection[]
   sentences: SentenceGroup
+  notes?: LessonSection[]
 }

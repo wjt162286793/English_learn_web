@@ -2,56 +2,24 @@ import type {
   CourseBand,
   CourseUnitDetail,
   CourseUnitSummary,
-  SentenceGroup,
 } from '../types/course'
-import {
-  sentenceGroups as level1SentenceGroups,
-  unitDetails as level1UnitDetails,
-} from './level1'
-import {
-  sentenceGroups as level2SentenceGroups,
-  unitDetails as level2UnitDetails,
-} from './level2'
-import {
-  sentenceGroups as level3SentenceGroups,
-  unitDetails as level3UnitDetails,
-} from './level3'
-import {
-  sentenceGroups as level4SentenceGroups,
-  unitDetails as level4UnitDetails,
-} from './level4'
-import {
-  sentenceGroups as level5SentenceGroups,
-  unitDetails as level5UnitDetails,
-} from './level5'
-import {
-  sentenceGroups as level6SentenceGroups,
-  unitDetails as level6UnitDetails,
-} from './level6'
+import importedEfNotes from './efNotes.json'
 
 type UnitWithoutSentences = Omit<CourseUnitDetail, 'sentences'>
 
-export const unitDetails: UnitWithoutSentences[] = [
-  ...level1UnitDetails,
-  ...level2UnitDetails,
-  ...level3UnitDetails,
-  ...level4UnitDetails,
-  ...level5UnitDetails,
-  ...level6UnitDetails,
-]
+const noteLevels = importedEfNotes as unknown as Array<{
+  units: CourseUnitDetail[]
+}>
 
-const sentenceGroups: Record<string, SentenceGroup> = {
-  ...level1SentenceGroups,
-  ...level2SentenceGroups,
-  ...level3SentenceGroups,
-  ...level4SentenceGroups,
-  ...level5SentenceGroups,
-  ...level6SentenceGroups,
-}
+export const unitDetails: CourseUnitDetail[] = noteLevels.flatMap((level) => level.units)
 
 export const unitDetailMap = Object.fromEntries(
-  unitDetails.map((unit) => [unit.id, { ...unit, sentences: sentenceGroups[unit.id] }]),
+  unitDetails.map((unit) => [unit.id, unit]),
 ) as Record<string, CourseUnitDetail>
+
+function unitsForLevel(levelNumber: number): CourseUnitSummary[] {
+  return toUnitSummaries(unitDetails.filter((unit) => unit.levelId === `level-${levelNumber}`))
+}
 
 function toUnitSummaries(units: UnitWithoutSentences[]): CourseUnitSummary[] {
   return units.map((unit) => ({
@@ -87,12 +55,12 @@ const levelConfig: Array<{
   bandCode: CourseBand['id']
   units: CourseUnitSummary[]
 }> = [
-  { id: 'level-1', levelNumber: 1, bandCode: 'A1', units: toUnitSummaries(level1UnitDetails) },
-  { id: 'level-2', levelNumber: 2, bandCode: 'A1', units: toUnitSummaries(level2UnitDetails) },
-  { id: 'level-3', levelNumber: 3, bandCode: 'A1', units: toUnitSummaries(level3UnitDetails) },
-  { id: 'level-4', levelNumber: 4, bandCode: 'A2', units: toUnitSummaries(level4UnitDetails) },
-  { id: 'level-5', levelNumber: 5, bandCode: 'A2', units: toUnitSummaries(level5UnitDetails) },
-  { id: 'level-6', levelNumber: 6, bandCode: 'A2', units: toUnitSummaries(level6UnitDetails) },
+  { id: 'level-1', levelNumber: 1, bandCode: 'A1', units: unitsForLevel(1) },
+  { id: 'level-2', levelNumber: 2, bandCode: 'A1', units: unitsForLevel(2) },
+  { id: 'level-3', levelNumber: 3, bandCode: 'A1', units: unitsForLevel(3) },
+  { id: 'level-4', levelNumber: 4, bandCode: 'A2', units: unitsForLevel(4) },
+  { id: 'level-5', levelNumber: 5, bandCode: 'A2', units: unitsForLevel(5) },
+  { id: 'level-6', levelNumber: 6, bandCode: 'A2', units: unitsForLevel(6) },
   {
     id: 'level-7',
     levelNumber: 7,

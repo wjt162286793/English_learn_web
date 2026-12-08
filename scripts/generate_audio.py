@@ -17,6 +17,7 @@ Examples
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import shutil
@@ -31,6 +32,7 @@ DATA_DIR = PROJECT_ROOT / "src" / "data"
 TOAI_DIR = PROJECT_ROOT / "toai"
 AUDIO_ROOT = PROJECT_ROOT / "public" / "audio"
 MANIFEST_PATH = AUDIO_ROOT / "manifest.json"
+EF_NOTES_PATH = DATA_DIR / "efNotes.json"
 MODEL_DIR = Path(__file__).resolve().parent / ".kokoro"
 
 MODEL_URL = (
@@ -66,18 +68,14 @@ def resolve_voice(role: str) -> str:
     return _ROLE_VOICE.get(role, role)
 
 
-# Content files that always exist. ``builders.ts`` is a helpers-only module and
-# is intentionally excluded. Any additional ``level*.ts`` file (for example a
-# future ``level4a.ts``) is discovered automatically, so new content only needs
-# to be dropped into ``src/data`` -- no code change required.
+# The Level data is imported from ef_note into efNotes.json. The other study
+# library resources are collected from the Markdown files under ``toai``.
 _REQUIRED_DATA_FILES = ("course.ts",)
 
 
 def discover_data_files() -> List[str]:
-    """Return ``course.ts`` plus every ``level*.ts`` file."""
-    level_files = sorted(path.name for path in DATA_DIR.glob("level*.ts"))
-    extra = [name for name in level_files if name not in _REQUIRED_DATA_FILES]
-    return [*_REQUIRED_DATA_FILES, *extra]
+    """Return the small TypeScript data entrypoint used by the app."""
+    return list(_REQUIRED_DATA_FILES)
 
 # ---------------------------------------------------------------------------
 # Pronunciation modes -- kept in sync with applyPronunciationMode() in App.vue
@@ -315,6 +313,31 @@ def extract_sentences(sources: Dict[str, str]) -> List[dict]:
                         "source": name,
                     }
                 )
+    return items
+
+
+def extract_ef_note_lines() -> List[dict]:
+    """Read playable Level content from the same data used by the frontend."""
+    if not EF_NOTES_PATH.exists():
+        raise SystemExit(
+            f"Missing {EF_NOTES_PATH.relative_to(PROJECT_ROOT)}. "
+            "Run scripts/import_ef_notes.py first."
+        )
+
+    levels = json.loads(EF_NOTES_PATH.read_text(encoding="utf-8"))
+    items: List[dict] = []
+    for level in levels:
+        for unit in level.get("units", []):
+            for section in unit.get("notes", []):
+                for line in section.get("lines", []):
+                    if line.get("speakable", True):
+                        items.append(
+                            {
+                                "id": line["id"],
+                                "textEn": line["textEn"],
+                                "source": f"ef_note/level{level['levelNumber']}.md",
+                            }
+                        )
     return items
 
 
@@ -592,10 +615,11 @@ def build_tasks(
     modes: Sequence[str], scope: str = "all"
 ) -> Tuple[List[dict], Dict[str, str]]:
     sources = read_data_sources()
-    lines = [] if scope in ("nouns", "library") else extract_lines(sources)
-    sentences = [] if scope in ("nouns", "library") else extract_sentences(sources)
-    library_lines = [] if scope == "course" else extract_library_lines()
-    library_words = [] if scope == "course" else extract_library_words()
+    lines = [] if scope in ("nouns", "library", "ef_notes") else extract_lines(sources)
+    sentences = [] if scope in ("nouns", "library", "ef_notes") else extract_sentences(sources)
+    ef_note_lines = [] if scope in ("nouns", "library") else extract_ef_note_lines()
+    library_lines = [] if scope in ("course", "ef_notes") else extract_library_lines()
+    library_words = [] if scope in ("course", "ef_notes") else extract_library_words()
     if scope == "nouns":
         noun_sources = {"noun-img.md", "vocabulary-more.md"}
         library_lines = [
@@ -616,6 +640,17 @@ def build_tasks(
                     "mode": mode,
                     "key": key,
                     "role": role,
+                    "text": apply_mode(item["textEn"], mode),
+                }
+            )
+
+    for item in ef_note_lines:
+        for mode in modes:
+            tasks.append(
+                {
+                    "mode": mode,
+                    "key": f"{item['id']}-female",
+                    "role": "female",
                     "text": apply_mode(item["textEn"], mode),
                 }
             )
@@ -654,7 +689,7 @@ def build_tasks(
             )
 
     stats = {
-        "lines": str(len(lines)),
+        "lines": str(len(lines) + len(ef_note_lines)),
         "sentences": str(len(sentences)),
         "library_sentences": str(len(library_lines)),
         "library_words": str(len(library_words)),
@@ -705,7 +740,12 @@ def write_mp3(path: Path, samples, sample_rate: int) -> None:
     sf.write(str(path), samples, sample_rate, format="MP3")
 
 
-def run_generation(tasks: Sequence[dict], force: bool, limit: Optional[int]) -> None:
+def run_generation(
+    tasks: Sequence[dict],
+    force: bool,
+    limit: Optional[int],
+    workers: int = 1,
+) -> None:
     from kokoro_onnx import Kokoro
 
     model, voices = ensure_models()
@@ -731,7 +771,9 @@ def run_generation(tasks: Sequence[dict], force: bool, limit: Optional[int]) -> 
 
     print(f"Generating {total} file(s)...")
     failed: List[Tuple[str, str]] = []
-    for index, (task, out_path) in enumerate(pending, 1):
+
+    def render(item: Tuple[dict, Path]) -> Optional[Tuple[str, str]]:
+        task, out_path = item
         try:
             standard_audio = AUDIO_ROOT / "standard" / f"{task['key']}.mp3"
             if (
@@ -742,7 +784,7 @@ def run_generation(tasks: Sequence[dict], force: bool, limit: Optional[int]) -> 
             ):
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(standard_audio, out_path)
-                continue
+                return None
             samples, sample_rate = kokoro.create(
                 task["text"],
                 voice=resolve_voice(task["role"]),
@@ -750,10 +792,17 @@ def run_generation(tasks: Sequence[dict], force: bool, limit: Optional[int]) -> 
                 lang="en-us",
             )
             write_mp3(out_path, samples, sample_rate)
+            return None
         except Exception as error:  # noqa: BLE001 - keep going, report at the end
-            failed.append((str(out_path), str(error)))
-        if index % 25 == 0 or index == total:
-            print(f"  {index}/{total}")
+            return str(out_path), str(error)
+
+    # Kokoro serializes phonemization internally but supports concurrent inference.
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
+        for index, result in enumerate(executor.map(render, pending), 1):
+            if result is not None:
+                failed.append(result)
+            if index % 25 == 0 or index == total:
+                print(f"  {index}/{total}")
 
     if failed:
         print(f"\n{len(failed)} file(s) failed:")
@@ -799,7 +848,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--scope",
-        choices=("all", "course", "nouns", "library"),
+        choices=("all", "course", "nouns", "library", "ef_notes"),
         default="all",
         help="Which content family to generate (default: all).",
     )
@@ -835,7 +884,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"\nDry run complete. {existing}/{len(tasks)} target file(s) already exist.")
         return 0
 
-    run_generation(tasks, force=args.force, limit=args.limit)
+    workers = 4 if args.scope == "ef_notes" else 1
+    run_generation(tasks, force=args.force, limit=args.limit, workers=workers)
     rebuild_manifest()
     return 0
 

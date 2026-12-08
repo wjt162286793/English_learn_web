@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Breadcrumbs from './components/Breadcrumbs.vue'
 import ContentSection from './components/ContentSection.vue'
-import SentenceBlock from './components/SentenceBlock.vue'
 import StudyLibrary from './components/StudyLibrary.vue'
 import { courseBands, unitDetailMap } from './data/course'
 import {
@@ -16,8 +15,6 @@ import type {
   CourseUnitDetail,
   LessonLine,
   LessonSection,
-  SentenceGroup,
-  SentenceItem,
 } from './types/course'
 import type { StudySection } from './data/studyLibrary'
 import type { BreadcrumbItem } from './types/navigation'
@@ -75,7 +72,6 @@ const activeMode = ref<ActiveMode>('home')
 const activeUnitId = ref('a1-l1-u1')
 const showChinese = ref(true)
 const showEnglish = ref(true)
-const showSentenceText = ref(true)
 const pronunciationMode = ref<PronunciationMode>('standard')
 const isMobileViewport = ref(false)
 const showMobileRoadmap = ref(false)
@@ -99,14 +95,11 @@ const activeDisplayUnit = computed<CourseUnitDetail>(() =>
   buildDisplayUnit(activeUnit.value, pronunciationMode.value),
 )
 const currentSections = computed<LessonSection[]>(() => [
+  ...(activeDisplayUnit.value.notes ?? []),
   ...activeDisplayUnit.value.chunks,
   ...activeDisplayUnit.value.dialogues,
   ...activeDisplayUnit.value.articles,
 ])
-const activeSentenceGroup = computed<SentenceGroup>(() => activeUnit.value.sentences)
-const chunkCount = computed<number>(() =>
-  activeDisplayUnit.value.chunks.reduce((total, section) => total + section.lines.length, 0),
-)
 const activeLibraryMode = computed(() =>
   activeMode.value === 'level' || activeMode.value === 'home' ? 'reading' : activeMode.value,
 )
@@ -138,7 +131,7 @@ const studyModes: Array<{
     id: 'level',
     number: '01',
     title: 'Level 基础练习',
-    description: '从 Level 1 开始，按单元学习对话、句子和短文。',
+    description: '按单元学习文档中的单词、表达和句子。',
     detail: '等级路线 · 循序渐进',
   },
   {
@@ -321,14 +314,6 @@ function applyPronunciationMode(text: string, mode: PronunciationMode): string {
   return text
 }
 
-function toSentenceLine(item: SentenceItem): LessonLine {
-  return {
-    id: item.id,
-    textEn: item.textEn.replace(/\*\*/g, ''),
-    textZh: item.note,
-  }
-}
-
 function buildDisplaySection(section: LessonSection, mode: PronunciationMode): LessonSection {
   return {
     ...section,
@@ -342,6 +327,7 @@ function buildDisplaySection(section: LessonSection, mode: PronunciationMode): L
 function buildDisplayUnit(unit: CourseUnitDetail, mode: PronunciationMode): CourseUnitDetail {
   return {
     ...unit,
+    notes: unit.notes?.map((section) => buildDisplaySection(section, mode)),
     chunks: unit.chunks.map((section) => buildDisplaySection(section, mode)),
     dialogues: unit.dialogues.map((section) => buildDisplaySection(section, mode)),
     articles: unit.articles.map((section) => buildDisplaySection(section, mode)),
@@ -841,6 +827,9 @@ function playLines(
 }
 
 function handlePlayLine(line: LessonLine): void {
+  if (line.speakable === false) {
+    return
+  }
   stopSpeaking()
   playLines([line], {
     blockId: findSectionByLineId(line.id)?.id ?? '',
@@ -860,20 +849,10 @@ function handlePlayLibraryLines(lines: LessonLine[], blockId: string): void {
 
 function handlePlaySection(section: LessonSection): void {
   stopSpeaking()
-  playLines(section.lines, {
+  playLines(section.lines.filter((line) => line.speakable !== false), {
     blockId: section.id,
     section,
   })
-}
-
-function handlePlaySentence(item: SentenceItem): void {
-  stopSpeaking()
-  playLines([toSentenceLine(item)], { blockId: activeSentenceGroup.value.id })
-}
-
-function handlePlaySentenceGroup(group: SentenceGroup): void {
-  stopSpeaking()
-  playLines(group.items.map(toSentenceLine), { blockId: group.id })
 }
 
 function selectUnit(unitId: string, available: boolean): void {
@@ -958,7 +937,7 @@ onBeforeUnmount(() => {
         </div>
         <h1 class="sidebar__title">English Path · A1 to B2</h1>
         <p class="sidebar__desc">
-          Chunks, sentences, dialogues and articles for every unit. Locked levels open as new content is added.
+          Note-based English practice with audio for every unit. Locked levels open as new content is added.
         </p>
       </div>
 
@@ -1076,35 +1055,6 @@ onBeforeUnmount(() => {
             <h2 class="hero-card__title">{{ activeDisplayUnit.titleEn }}</h2>
             <p v-if="activeDisplayUnit.titleZh" class="hero-card__subtitle">{{ activeDisplayUnit.titleZh }}</p>
           </div>
-
-          <div class="hero-card__summary">
-            <p class="hero-card__summary-item">{{ activeDisplayUnit.summaryEn }}</p>
-            <p
-              v-if="activeDisplayUnit.summaryZh"
-              class="hero-card__summary-item hero-card__summary-item--zh"
-            >
-              {{ activeDisplayUnit.summaryZh }}
-            </p>
-          </div>
-
-          <div class="hero-card__stats">
-            <div class="stat-card">
-              <span class="stat-card__label">Chunks</span>
-              <strong class="stat-card__value">{{ chunkCount }}</strong>
-            </div>
-            <div class="stat-card">
-              <span class="stat-card__label">Dialogues</span>
-              <strong class="stat-card__value">{{ activeDisplayUnit.dialogues.length }}</strong>
-            </div>
-            <div class="stat-card">
-              <span class="stat-card__label">Articles</span>
-              <strong class="stat-card__value">{{ activeDisplayUnit.articles.length }}</strong>
-            </div>
-            <div class="stat-card">
-              <span class="stat-card__label">Sentence drills</span>
-              <strong class="stat-card__value">{{ activeSentenceGroup.items.length }}</strong>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -1139,18 +1089,10 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <section v-if="activeMode === 'level'" class="group-card">
-        <div class="group-card__header">
-          <div>
-            <p class="group-card__eyebrow">Practice 01</p>
-            <h2 class="group-card__title">Chunks</h2>
-          </div>
-          <span class="group-card__meta">{{ chunkCount }} chunks</span>
-        </div>
-
+      <div v-if="activeMode === 'level' && activeDisplayUnit.notes" class="note-sections">
         <div class="group-card__list">
           <ContentSection
-            v-for="section in activeDisplayUnit.chunks"
+            v-for="section in activeDisplayUnit.notes"
             :key="section.id"
             :section="section"
             :show-english="showEnglish"
@@ -1161,79 +1103,10 @@ onBeforeUnmount(() => {
             @play-section="handlePlaySection"
           />
         </div>
-      </section>
-
-      <section v-if="activeMode === 'level'" class="group-card">
-        <div class="group-card__header">
-          <div>
-            <p class="group-card__eyebrow">Practice 02</p>
-            <h2 class="group-card__title">Sentences</h2>
-          </div>
-          <span class="group-card__meta">{{ activeSentenceGroup.items.length }} sentences</span>
-        </div>
-
-        <div class="group-card__list">
-          <SentenceBlock
-            :group="activeSentenceGroup"
-            :show-text="showSentenceText"
-            :active-item-id="activeLineId"
-            @play-item="handlePlaySentence"
-            @play-group="handlePlaySentenceGroup"
-            @toggle-text="showSentenceText = !showSentenceText"
-          />
-        </div>
-      </section>
-
-      <section v-if="activeMode === 'level'" class="group-card">
-        <div class="group-card__header">
-          <div>
-            <p class="group-card__eyebrow">Practice 03</p>
-            <h2 class="group-card__title">Dialogues</h2>
-          </div>
-          <span class="group-card__meta">{{ activeDisplayUnit.dialogues.length }} dialogues</span>
-        </div>
-
-        <div class="group-card__list">
-          <ContentSection
-            v-for="section in activeDisplayUnit.dialogues"
-            :key="section.id"
-            :section="section"
-            :show-english="showEnglish"
-            :show-chinese="false"
-            :active-line-id="activeLineId"
-            :active-block-id="activeBlockId"
-            @play-line="handlePlayLine"
-            @play-section="handlePlaySection"
-          />
-        </div>
-      </section>
-
-      <section v-if="activeMode === 'level'" class="group-card">
-        <div class="group-card__header">
-          <div>
-            <p class="group-card__eyebrow">Practice 04</p>
-            <h2 class="group-card__title">Articles</h2>
-          </div>
-          <span class="group-card__meta">{{ activeDisplayUnit.articles.length }} articles</span>
-        </div>
-
-        <div class="group-card__list">
-          <ContentSection
-            v-for="section in activeDisplayUnit.articles"
-            :key="section.id"
-            :section="section"
-            :show-english="showEnglish"
-            :show-chinese="false"
-            :active-line-id="activeLineId"
-            :active-block-id="activeBlockId"
-            @play-line="handlePlayLine"
-            @play-section="handlePlaySection"
-          />
-        </div>
-      </section>
+      </div>
 
       <StudyLibrary
-        v-else
+        v-else-if="activeMode !== 'level'"
         :mode="activeLibraryMode"
         :sections="activeLibrarySections"
         :additional-sections="activeMode === 'vocabulary' ? vocabularyMoreSections : undefined"
@@ -2078,6 +1951,13 @@ onBeforeUnmount(() => {
 }
 
 .group-card__list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.note-sections {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
